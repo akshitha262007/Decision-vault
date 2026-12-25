@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
+type DecisionStatus = 'Pending' | 'Worked Out' | 'Regret';
+type SortOption = 'newest' | 'oldest' | 'confidence';
 
 interface Decision {
   id: string;
@@ -8,6 +10,8 @@ interface Decision {
   notes: string;
   category: DecisionCategory;
   confidence: number;
+  status: DecisionStatus;
+  lesson: string;
   createdAt: string;
 }
 
@@ -20,6 +24,8 @@ const INITIAL_DECISIONS: Decision[] = [
     notes: 'Connected GitHub main branch for automatic deploys from Vite.',
     category: 'Product',
     confidence: 4,
+    status: 'Worked Out',
+    lesson: 'Checking index.css early prevents dark/light mode contrast surprises.',
     createdAt: new Date().toISOString().slice(0, 10),
   },
 ];
@@ -29,18 +35,36 @@ export default function App() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return INITIAL_DECISIONS;
-      const parsed = JSON.parse(raw) as Decision[];
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_DECISIONS;
+      const parsed = JSON.parse(raw) as Partial<Decision>[];
+      if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_DECISIONS;
+      return parsed.map((item) => ({
+        id: item.id ?? String(Date.now()),
+        title: item.title ?? '',
+        notes: item.notes ?? '',
+        category: item.category ?? 'Personal',
+        confidence: typeof item.confidence === 'number' ? item.confidence : 3,
+        status: item.status ?? 'Pending',
+        lesson: item.lesson ?? '',
+        createdAt: item.createdAt ?? new Date().toISOString().slice(0, 10),
+      }));
     } catch {
       return INITIAL_DECISIONS;
     }
   });
 
+  // Form state
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [category, setCategory] = useState<DecisionCategory>('Personal');
   const [confidence, setConfidence] = useState(3);
+  const [status, setStatus] = useState<DecisionStatus>('Pending');
+  const [lesson, setLesson] = useState('');
+
+  // Filter, search, sort state
   const [filter, setFilter] = useState<'All' | DecisionCategory>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
 
   useEffect(() => {
     try {
@@ -51,14 +75,59 @@ export default function App() {
   }, [decisions]);
 
   const visibleDecisions = useMemo(() => {
-    if (filter === 'All') return decisions;
-    return decisions.filter((item) => item.category === filter);
-  }, [decisions, filter]);
+    const q = searchQuery.trim().toLowerCase();
 
-  function handleAddDecision(e: React.FormEvent) {
+    const filtered = decisions.filter((item) => {
+      const matchesCategory = filter === 'All' || item.category === filter;
+      const matchesSearch =
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        item.notes.toLowerCase().includes(q) ||
+        item.lesson.toLowerCase().includes(q);
+      return matchesCategory && matchesSearch;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'confidence') return b.confidence - a.confidence;
+      if (sortBy === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [decisions, filter, searchQuery, sortBy]);
+
+  function resetForm() {
+    setEditingId(null);
+    setTitle('');
+    setNotes('');
+    setCategory('Personal');
+    setConfidence(3);
+    setStatus('Pending');
+    setLesson('');
+  }
+
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
+
+    if (editingId) {
+      setDecisions((prev) =>
+        prev.map((item) =>
+          item.id === editingId
+            ? {
+                ...item,
+                title: trimmedTitle,
+                notes: notes.trim(),
+                category,
+                confidence,
+                status,
+                lesson: lesson.trim(),
+              }
+            : item
+        )
+      );
+      resetForm();
+      return;
+    }
 
     const newEntry: Decision = {
       id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
@@ -66,17 +135,29 @@ export default function App() {
       notes: notes.trim(),
       category,
       confidence,
+      status,
+      lesson: lesson.trim(),
       createdAt: new Date().toISOString().slice(0, 10),
     };
 
     setDecisions((prev) => [newEntry, ...prev]);
-    setTitle('');
-    setNotes('');
-    setConfidence(3);
+    resetForm();
+  }
+
+  function handleEdit(item: Decision) {
+    setEditingId(item.id);
+    setTitle(item.title);
+    setNotes(item.notes);
+    setCategory(item.category);
+    setConfidence(item.confidence);
+    setStatus(item.status);
+    setLesson(item.lesson);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function handleDelete(id: string) {
     setDecisions((prev) => prev.filter((item) => item.id !== id));
+    if (editingId === id) resetForm();
   }
 
   return (
@@ -84,7 +165,7 @@ export default function App() {
       <header style={styles.header}>
         <div>
           <h1 style={styles.title}>Decision Vault</h1>
-          <p style={styles.subtitle}>Record what you decided, why, and how sure you felt.</p>
+          <p style={styles.subtitle}>Record what you decided, why, and how it turned out.</p>
         </div>
 
         <div style={styles.filterGroup}>
@@ -105,7 +186,7 @@ export default function App() {
       </header>
 
       <main style={styles.container}>
-        <form onSubmit={handleAddDecision} style={styles.formCard}>
+        <form onSubmit={handleSubmit} style={styles.formCard}>
           <div style={styles.formRow}>
             <input
               type="text"
@@ -127,6 +208,16 @@ export default function App() {
               <option value="Product">Product</option>
             </select>
 
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as DecisionStatus)}
+              style={styles.select}
+            >
+              <option value="Pending">Pending</option>
+              <option value="Worked Out">Worked Out</option>
+              <option value="Regret">Regret</option>
+            </select>
+
             <label style={styles.confidenceLabel}>
               Confidence: {confidence}/5
               <input
@@ -137,10 +228,6 @@ export default function App() {
                 onChange={(e) => setConfidence(Number(e.target.value))}
               />
             </label>
-
-            <button type="submit" style={styles.primaryBtn}>
-              Save decision
-            </button>
           </div>
 
           <textarea
@@ -150,16 +237,69 @@ export default function App() {
             rows={2}
             style={styles.textarea}
           />
+
+          <input
+            type="text"
+            placeholder="Lesson learned / outcome review (optional)..."
+            value={lesson}
+            onChange={(e) => setLesson(e.target.value)}
+            style={styles.input}
+          />
+
+          <div style={styles.formActions}>
+            {editingId && (
+              <button type="button" onClick={resetForm} style={styles.cancelBtn}>
+                Cancel edit
+              </button>
+            )}
+            <button type="submit" style={styles.primaryBtn}>
+              {editingId ? 'Update decision' : 'Save decision'}
+            </button>
+          </div>
         </form>
+
+        <div style={styles.toolbar}>
+          <input
+            type="search"
+            placeholder="Search decisions, notes, or lessons..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={styles.searchInput}
+          />
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            style={styles.select}
+            aria-label="Sort decisions"
+          >
+            <option value="newest">Sort: Newest first</option>
+            <option value="oldest">Sort: Oldest first</option>
+            <option value="confidence">Sort: Highest confidence</option>
+          </select>
+        </div>
 
         <section style={styles.grid} aria-label="Saved decisions">
           {visibleDecisions.length === 0 ? (
-            <p style={styles.empty}>No decisions in this category yet.</p>
+            <p style={styles.empty}>No decisions match your current filter or search.</p>
           ) : (
             visibleDecisions.map((item) => (
               <article key={item.id} style={styles.card}>
                 <div style={styles.cardTop}>
-                  <span style={styles.badge}>{item.category}</span>
+                  <div style={styles.badgeRow}>
+                    <span style={styles.badge}>{item.category}</span>
+                    <span
+                      style={{
+                        ...styles.statusBadge,
+                        ...(item.status === 'Worked Out'
+                          ? styles.statusWorkedOut
+                          : item.status === 'Regret'
+                          ? styles.statusRegret
+                          : styles.statusPending),
+                      }}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
                   <span style={styles.meta}>
                     {item.createdAt} · {item.confidence}/5
                   </span>
@@ -167,8 +307,20 @@ export default function App() {
 
                 <h2 style={styles.cardTitle}>{item.title}</h2>
                 {item.notes && <p style={styles.cardNotes}>{item.notes}</p>}
+                {item.lesson && (
+                  <p style={styles.lessonBox}>
+                    <strong>Lesson:</strong> {item.lesson}
+                  </p>
+                )}
 
                 <div style={styles.cardFooter}>
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(item)}
+                    style={styles.editBtn}
+                  >
+                    Edit
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDelete(item.id)}
@@ -207,6 +359,7 @@ const styles: Record<string, React.CSSProperties> = {
     margin: 0,
     fontSize: 28,
     fontWeight: 700,
+    color: '#1f1b24',
   },
   subtitle: {
     margin: '4px 0 0',
@@ -245,7 +398,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: 12,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   formRow: {
     display: 'flex',
@@ -274,6 +427,20 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#4e4659',
     gap: 2,
   },
+  textarea: {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '10px 12px',
+    borderRadius: 10,
+    border: '1px solid #d5cce0',
+    fontSize: 14,
+    resize: 'vertical',
+  },
+  formActions: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
   primaryBtn: {
     padding: '10px 16px',
     borderRadius: 10,
@@ -283,14 +450,27 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 600,
     cursor: 'pointer',
   },
-  textarea: {
-    width: '100%',
-    boxSizing: 'border-box',
+  cancelBtn: {
+    padding: '10px 14px',
+    borderRadius: 10,
+    border: '1px solid #d5cce0',
+    background: '#ffffff',
+    color: '#3c3547',
+    fontWeight: 500,
+    cursor: 'pointer',
+  },
+  toolbar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 20,
+  },
+  searchInput: {
+    flex: '1 1 260px',
     padding: '10px 12px',
     borderRadius: 10,
     border: '1px solid #d5cce0',
     fontSize: 14,
-    resize: 'vertical',
   },
   grid: {
     display: 'grid',
@@ -310,7 +490,13 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
+  },
+  badgeRow: {
+    display: 'flex',
+    gap: 6,
+    alignItems: 'center',
   },
   badge: {
     fontSize: 12,
@@ -320,6 +506,24 @@ const styles: Record<string, React.CSSProperties> = {
     background: '#f3eaf8',
     color: '#4b2c6b',
   },
+  statusBadge: {
+    fontSize: 11,
+    fontWeight: 600,
+    padding: '3px 8px',
+    borderRadius: 999,
+  },
+  statusPending: {
+    background: '#f2eef7',
+    color: '#5a5066',
+  },
+  statusWorkedOut: {
+    background: '#e6f5ec',
+    color: '#1e6b3d',
+  },
+  statusRegret: {
+    background: '#fdecef',
+    color: '#9b2c4b',
+  },
   meta: {
     fontSize: 12,
     color: '#6e657a',
@@ -327,6 +531,7 @@ const styles: Record<string, React.CSSProperties> = {
   cardTitle: {
     margin: 0,
     fontSize: 17,
+    color: '#1f1b24',
   },
   cardNotes: {
     margin: 0,
@@ -334,10 +539,30 @@ const styles: Record<string, React.CSSProperties> = {
     lineHeight: 1.5,
     color: '#4a4354',
   },
+  lessonBox: {
+    margin: 0,
+    padding: '8px 10px',
+    borderRadius: 10,
+    background: '#faf7f9',
+    border: '1px solid #eee6f2',
+    fontSize: 13,
+    lineHeight: 1.4,
+    color: '#3c3547',
+  },
   cardFooter: {
     marginTop: 'auto',
     display: 'flex',
     justifyContent: 'flex-end',
+    gap: 14,
+  },
+  editBtn: {
+    border: 'none',
+    background: 'transparent',
+    color: '#4b2c6b',
+    fontWeight: 600,
+    fontSize: 13,
+    cursor: 'pointer',
+    padding: 0,
   },
   deleteBtn: {
     border: 'none',
