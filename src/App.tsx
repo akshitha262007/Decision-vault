@@ -10,8 +10,19 @@ const getDecisionModel = () => {
   }
 };
 const decisionModel = getDecisionModel();
+const STORAGE_KEY = 'decision-vault-entries';
 
+const readLocal = (): Decision[] => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+  } catch {
+    return [];
+  }
+};
 
+const writeLocal = (items: Decision[]) => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+};
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
 type DecisionStatus = 'Pending' | 'WorkedOut' | 'Regret';
@@ -57,12 +68,19 @@ export default function App() {
   async function loadDecisions() {
     setLoading(true);
     setError(null);
+
+    if (!decisionModel) {
+      setDecisions(readLocal());
+      setLoading(false);
+      return;
+    }
+
     try {
       const { data, errors } = await decisionModel.list();
       if (errors && errors.length > 0) {
         setError(errors[0].message);
       } else {
-        const mapped: Decision[] = data.map((item) => ({
+        const mapped: Decision[] = data.map((item: any) => ({
           id: item.id,
           title: item.title,
           notes: item.notes ?? '',
@@ -125,6 +143,26 @@ export default function App() {
 
     try {
       if (editingId) {
+        if (!decisionModel) {
+          const next = decisions.map((d) =>
+            d.id === editingId
+              ? {
+                  ...d,
+                  title: trimmedTitle,
+                  notes: notes.trim(),
+                  category,
+                  confidence,
+                  status,
+                  lesson: lesson.trim(),
+                }
+              : d
+          );
+          setDecisions(next);
+          writeLocal(next);
+          resetForm();
+          return;
+        }
+
         const { data, errors } = await decisionModel.update({
           id: editingId,
           title: trimmedTitle,
@@ -158,6 +196,24 @@ export default function App() {
             )
           );
         }
+        resetForm();
+        return;
+      }
+
+      if (!decisionModel) {
+        const item: Decision = {
+          id: crypto.randomUUID(),
+          title: trimmedTitle,
+          notes: notes.trim(),
+          category,
+          confidence,
+          status,
+          lesson: lesson.trim(),
+          createdAt: new Date().toISOString().slice(0, 10),
+        };
+        const next = [item, ...decisions];
+        setDecisions(next);
+        writeLocal(next);
         resetForm();
         return;
       }
@@ -210,6 +266,15 @@ export default function App() {
 
   async function handleDelete(id: string) {
     setError(null);
+
+    if (!decisionModel) {
+      const next = decisions.filter((d) => d.id !== id);
+      setDecisions(next);
+      writeLocal(next);
+      if (editingId === id) resetForm();
+      return;
+    }
+
     try {
       const { errors } = await decisionModel.delete({ id });
       if (errors && errors.length > 0) {
@@ -229,7 +294,9 @@ export default function App() {
         <div>
           <h1 style={styles.title}>Decision Vault</h1>
           <p style={styles.subtitle}>
-            Synced to Amazon DynamoDB via AWS Amplify — record what you decided, why, and how it turned out.
+            {decisionModel
+              ? 'Synced to Amazon DynamoDB via AWS Amplify — record what you decided, why, and how it turned out.'
+              : 'Local preview mode (browser storage) — connect Amplify backend to sync DynamoDB.'}
           </p>
         </div>
 
@@ -347,9 +414,9 @@ export default function App() {
 
         <section style={styles.grid} aria-label="Saved decisions">
           {loading ? (
-            <p style={styles.empty}>Loading decisions from AWS DynamoDB...</p>
+            <p style={styles.empty}>Loading decisions...</p>
           ) : visibleDecisions.length === 0 ? (
-            <p style={styles.empty}>No decisions yet. Add your first decision above to save it to the cloud.</p>
+            <p style={styles.empty}>No decisions yet. Add your first decision above to save it.</p>
           ) : (
             visibleDecisions.map((item) => (
               <article key={item.id} style={styles.card}>
