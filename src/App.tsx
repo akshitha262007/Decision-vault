@@ -1,8 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { generateClient } from 'aws-amplify/data';
 
-const client: any = generateClient<any>();
-const decisionModel = client.models.Decision;
+const getDecisionModel = () => {
+  try {
+    const client: any = generateClient<any>();
+    return client.models.Decision;
+  } catch {
+    return null;
+  }
+};
+const decisionModel = getDecisionModel();
+
 
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
