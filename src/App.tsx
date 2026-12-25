@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { generateClient } from 'aws-amplify/data';
+import type { Schema } from '../amplify/data/resource';
+
+const client = generateClient<Schema>();
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
-type DecisionStatus = 'Pending' | 'Worked Out' | 'Regret';
+type DecisionStatus = 'Pending' | 'WorkedOut' | 'Regret';
 type SortOption = 'newest' | 'oldest' | 'confidence';
 
 interface Decision {
@@ -15,42 +19,17 @@ interface Decision {
   createdAt: string;
 }
 
-const STORAGE_KEY = 'decision-vault.entries.v1';
-
-const INITIAL_DECISIONS: Decision[] = [
-  {
-    id: '1',
-    title: 'Host Decision Vault on AWS Amplify',
-    notes: 'Connected GitHub main branch for automatic deploys from Vite.',
-    category: 'Product',
-    confidence: 4,
-    status: 'Worked Out',
-    lesson: 'Checking index.css early prevents dark/light mode contrast surprises.',
-    createdAt: new Date().toISOString().slice(0, 10),
-  },
-];
+const STATUS_LABELS: Record<DecisionStatus, string> = {
+  Pending: 'Pending',
+  WorkedOut: 'Worked Out',
+  Regret: 'Regret',
+};
 
 export default function App() {
-  const [decisions, setDecisions] = useState<Decision[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return INITIAL_DECISIONS;
-      const parsed = JSON.parse(raw) as Partial<Decision>[];
-      if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_DECISIONS;
-      return parsed.map((item) => ({
-        id: item.id ?? String(Date.now()),
-        title: item.title ?? '',
-        notes: item.notes ?? '',
-        category: item.category ?? 'Personal',
-        confidence: typeof item.confidence === 'number' ? item.confidence : 3,
-        status: item.status ?? 'Pending',
-        lesson: item.lesson ?? '',
-        createdAt: item.createdAt ?? new Date().toISOString().slice(0, 10),
-      }));
-    } catch {
-      return INITIAL_DECISIONS;
-    }
-  });
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -66,13 +45,36 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
 
-  useEffect(() => {
+  async function loadDecisions() {
+    setLoading(true);
+    setError(null);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(decisions));
-    } catch {
-      // Ignore storage quota errors in restricted browsers
+      const { data, errors } = await client.models.Decision.list();
+      if (errors && errors.length > 0) {
+        setError(errors[0].message);
+      } else {
+        const mapped: Decision[] = data.map((item) => ({
+          id: item.id,
+          title: item.title,
+          notes: item.notes ?? '',
+          category: (item.category ?? 'Personal') as DecisionCategory,
+          confidence: item.confidence,
+          status: (item.status ?? 'Pending') as DecisionStatus,
+          lesson: item.lesson ?? '',
+          createdAt: item.createdAt.slice(0, 10),
+        }));
+        setDecisions(mapped);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load decisions from DynamoDB.');
+    } finally {
+      setLoading(false);
     }
-  }, [decisions]);
+  }
+
+  useEffect(() => {
+    loadDecisions();
+  }, []);
 
   const visibleDecisions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -104,44 +106,86 @@ export default function App() {
     setLesson('');
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
 
-    if (editingId) {
-      setDecisions((prev) =>
-        prev.map((item) =>
-          item.id === editingId
-            ? {
-                ...item,
-                title: trimmedTitle,
-                notes: notes.trim(),
-                category,
-                confidence,
-                status,
-                lesson: lesson.trim(),
-              }
-            : item
-        )
-      );
+    setSaving(true);
+    setError(null);
+
+    try {
+      if (editingId) {
+        const { data, errors } = await client.models.Decision.update({
+          id: editingId,
+          title: trimmedTitle,
+          notes: notes.trim() || null,
+          category,
+          confidence,
+          status,
+          lesson: lesson.trim() || null,
+        });
+
+        if (errors && errors.length > 0) {
+          setError(errors[0].message);
+          return;
+        }
+
+        if (data) {
+          setDecisions((prev) =>
+            prev.map((item) =>
+              item.id === editingId
+                ? {
+                    id: data.id,
+                    title: data.title,
+                    notes: data.notes ?? '',
+                    category: (data.category ?? 'Personal') as DecisionCategory,
+                    confidence: data.confidence,
+                    status: (data.status ?? 'Pending') as DecisionStatus,
+                    lesson: data.lesson ?? '',
+                    createdAt: data.createdAt.slice(0, 10),
+                  }
+                : item
+            )
+          );
+        }
+        resetForm();
+        return;
+      }
+
+      const { data, errors } = await client.models.Decision.create({
+        title: trimmedTitle,
+        notes: notes.trim() || null,
+        category,
+        confidence,
+        status,
+        lesson: lesson.trim() || null,
+      });
+
+      if (errors && errors.length > 0) {
+        setError(errors[0].message);
+        return;
+      }
+
+      if (data) {
+        const newEntry: Decision = {
+          id: data.id,
+          title: data.title,
+          notes: data.notes ?? '',
+          category: (data.category ?? 'Personal') as DecisionCategory,
+          confidence: data.confidence,
+          status: (data.status ?? 'Pending') as DecisionStatus,
+          lesson: data.lesson ?? '',
+          createdAt: data.createdAt.slice(0, 10),
+        };
+        setDecisions((prev) => [newEntry, ...prev]);
+      }
       resetForm();
-      return;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save decision.');
+    } finally {
+      setSaving(false);
     }
-
-    const newEntry: Decision = {
-      id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-      title: trimmedTitle,
-      notes: notes.trim(),
-      category,
-      confidence,
-      status,
-      lesson: lesson.trim(),
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-
-    setDecisions((prev) => [newEntry, ...prev]);
-    resetForm();
   }
 
   function handleEdit(item: Decision) {
@@ -155,9 +199,19 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function handleDelete(id: string) {
-    setDecisions((prev) => prev.filter((item) => item.id !== id));
-    if (editingId === id) resetForm();
+  async function handleDelete(id: string) {
+    setError(null);
+    try {
+      const { errors } = await client.models.Decision.delete({ id });
+      if (errors && errors.length > 0) {
+        setError(errors[0].message);
+        return;
+      }
+      setDecisions((prev) => prev.filter((item) => item.id !== id));
+      if (editingId === id) resetForm();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete decision.');
+    }
   }
 
   return (
@@ -165,7 +219,9 @@ export default function App() {
       <header style={styles.header}>
         <div>
           <h1 style={styles.title}>Decision Vault</h1>
-          <p style={styles.subtitle}>Record what you decided, why, and how it turned out.</p>
+          <p style={styles.subtitle}>
+            Synced to Amazon DynamoDB via AWS Amplify — record what you decided, why, and how it turned out.
+          </p>
         </div>
 
         <div style={styles.filterGroup}>
@@ -186,6 +242,8 @@ export default function App() {
       </header>
 
       <main style={styles.container}>
+        {error && <div style={styles.errorBanner}>{error}</div>}
+
         <form onSubmit={handleSubmit} style={styles.formCard}>
           <div style={styles.formRow}>
             <input
@@ -214,7 +272,7 @@ export default function App() {
               style={styles.select}
             >
               <option value="Pending">Pending</option>
-              <option value="Worked Out">Worked Out</option>
+              <option value="WorkedOut">Worked Out</option>
               <option value="Regret">Regret</option>
             </select>
 
@@ -252,8 +310,8 @@ export default function App() {
                 Cancel edit
               </button>
             )}
-            <button type="submit" style={styles.primaryBtn}>
-              {editingId ? 'Update decision' : 'Save decision'}
+            <button type="submit" style={styles.primaryBtn} disabled={saving}>
+              {saving ? 'Saving...' : editingId ? 'Update decision' : 'Save decision'}
             </button>
           </div>
         </form>
@@ -279,8 +337,10 @@ export default function App() {
         </div>
 
         <section style={styles.grid} aria-label="Saved decisions">
-          {visibleDecisions.length === 0 ? (
-            <p style={styles.empty}>No decisions match your current filter or search.</p>
+          {loading ? (
+            <p style={styles.empty}>Loading decisions from AWS DynamoDB...</p>
+          ) : visibleDecisions.length === 0 ? (
+            <p style={styles.empty}>No decisions yet. Add your first decision above to save it to the cloud.</p>
           ) : (
             visibleDecisions.map((item) => (
               <article key={item.id} style={styles.card}>
@@ -290,14 +350,14 @@ export default function App() {
                     <span
                       style={{
                         ...styles.statusBadge,
-                        ...(item.status === 'Worked Out'
+                        ...(item.status === 'WorkedOut'
                           ? styles.statusWorkedOut
                           : item.status === 'Regret'
                           ? styles.statusRegret
                           : styles.statusPending),
                       }}
                     >
-                      {item.status}
+                      {STATUS_LABELS[item.status]}
                     </span>
                   </div>
                   <span style={styles.meta}>
@@ -389,6 +449,15 @@ const styles: Record<string, React.CSSProperties> = {
     maxWidth: 1040,
     margin: '0 auto',
     padding: '8px 20px 48px',
+  },
+  errorBanner: {
+    marginBottom: 14,
+    padding: '10px 14px',
+    borderRadius: 10,
+    background: '#fdecef',
+    border: '1px solid #f5c2cd',
+    color: '#9b2c4b',
+    fontSize: 14,
   },
   formCard: {
     background: '#ffffff',
