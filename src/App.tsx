@@ -1,13 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { generateClient } from 'aws-amplify/data';
 
-const client = generateClient<any>();
-const decisionModel = client.models.Decision as {
-  list: () => Promise<{ data: any[]; errors?: Array<{ message: string }> }>;
-  create: (input: Record<string, any>) => Promise<{ data: any; errors?: Array<{ message: string }> }>;
-  update: (input: Record<string, any>) => Promise<{ data: any; errors?: Array<{ message: string }> }>;
-  delete: (input: { id: string }) => Promise<{ errors?: Array<{ message: string }> }>;
-};
+const client: any = generateClient<any>();
+const decisionModel = client.models.Decision;
 
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
