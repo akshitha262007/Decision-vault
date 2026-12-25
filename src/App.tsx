@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { generateClient } from 'aws-amplify/data';
-import type { Schema } from '../amplify/data/resource';
 
-const client = generateClient<Schema>();
+const client = generateClient<any>();
+const decisionModel = decisionModel as {
+  list: () => Promise<{ data: any[]; errors?: Array<{ message: string }> }>;
+  create: (input: Record<string, any>) => Promise<{ data: any; errors?: Array<{ message: string }> }>;
+  update: (input: Record<string, any>) => Promise<{ data: any; errors?: Array<{ message: string }> }>;
+  delete: (input: { id: string }) => Promise<{ errors?: Array<{ message: string }> }>;
+};
+
 
 type DecisionCategory = 'Career' | 'Finance' | 'Product' | 'Personal';
 type DecisionStatus = 'Pending' | 'WorkedOut' | 'Regret';
@@ -49,7 +55,7 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
-      const { data, errors } = await client.models.Decision.list();
+      const { data, errors } = await decisionModel.list();
       if (errors && errors.length > 0) {
         setError(errors[0].message);
       } else {
@@ -116,7 +122,7 @@ export default function App() {
 
     try {
       if (editingId) {
-        const { data, errors } = await client.models.Decision.update({
+        const { data, errors } = await decisionModel.update({
           id: editingId,
           title: trimmedTitle,
           notes: notes.trim() || null,
@@ -153,7 +159,7 @@ export default function App() {
         return;
       }
 
-      const { data, errors } = await client.models.Decision.create({
+      const { data, errors } = await decisionModel.create({
         title: trimmedTitle,
         notes: notes.trim() || null,
         category,
@@ -202,7 +208,7 @@ export default function App() {
   async function handleDelete(id: string) {
     setError(null);
     try {
-      const { errors } = await client.models.Decision.delete({ id });
+      const { errors } = await decisionModel.delete({ id });
       if (errors && errors.length > 0) {
         setError(errors[0].message);
         return;
